@@ -1,0 +1,65 @@
+name: Build PhoneBox IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ersinkoc/phonebox
+          ref: 05b6e5b15cf0ea95cde11675810fbc7451d68e0c
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Compile for physical iPhones
+        working-directory: ios/PhoneBox
+        run: |
+          xcodebuild -version
+          xcodegen generate
+          xcodebuild \
+            -project PhoneBox.xcodeproj \
+            -scheme PhoneBox \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify and package the unsigned IPA
+        working-directory: ios/PhoneBox
+        run: |
+          app=build/Build/Products/Release-iphoneos/PhoneBox.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist")" = '15.0'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" = 'iPhoneOS'
+          test "$(xcrun lipo -archs "$app/PhoneBox")" = 'arm64'
+          test -f "$app/PanelShim.js"
+          test -f "$app/www/index.html"
+          test -f "$app/www/main.js"
+          test -f "$app/www/widgets/basic.js"
+          test -f "$app/www/style.css"
+          mkdir "$RUNNER_TEMP/Payload"
+          ditto "$app" "$RUNNER_TEMP/Payload/PhoneBox.app"
+          cp ../../LICENSE "$RUNNER_TEMP/Payload/PhoneBox.app/LICENSE"
+          cd "$RUNNER_TEMP"
+          zip -qr "$GITHUB_WORKSPACE/PhoneBox-unsigned.ipa" Payload
+          unzip -tq "$GITHUB_WORKSPACE/PhoneBox-unsigned.ipa"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PhoneBox-unsigned-IPA
+          path: PhoneBox-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
